@@ -1,5 +1,12 @@
 # ResumeIQ — AI-Powered Resume Screener
 
+<!-- TODO (verify before publishing): Groq shut down llama-3.3-70b-versatile on 2026-08-16. The Tech Stack
+and What I Learned sections still name it. If app.py still calls that model ID, the live demo's scoring,
+cover letter and interview prep all fail. Migrate to openai/gpt-oss-120b (Groq's named replacement), then
+RE-RUN eval/run_eval.py: the 5.0 MAE in the TL;DR, Evaluation and Roadmap was measured on the old model
+and does not describe the new one until re-measured. gpt-oss models spend part of max_tokens on reasoning,
+so raise max_tokens or the JSON can come back empty (which would also trip the malformed-JSON retry). -->
+
 Match your resume to any job description in seconds. Get an AI-powered ATS score, keyword breakdown, strengths analysis, cover letter, and interview prep — all in one tool.
 
 [![CI](https://github.com/ayush-s-tomar/ResumeIQ/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-s-tomar/ResumeIQ/actions/workflows/ci.yml)
@@ -91,7 +98,7 @@ https://github.com/user-attachments/assets/67348997-c992-4d03-a2ed-e9c6f25cdbeb
 | Layer | Tech |
 |---|---|
 | Backend | Python 3.11, Flask 3.0 |
-| AI | Groq API (LLaMA 3.3 70B) |
+| AI | Groq API (`llama-3.3-70b-versatile` — **shut down by Groq 2026-08-16, migration unconfirmed, see TODO at top**) |
 | PDF Parsing | pdfplumber |
 | Frontend | HTML5, CSS3, Vanilla JS |
 | PDF Export | jsPDF (client-side) |
@@ -299,6 +306,9 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 
 ## ⚠️ Known Limitations
 
+- **Scoring may currently be broken.** The Groq model this app calls (`llama-3.3-70b-versatile`) was shut down on 2026-08-16, and the migration is unconfirmed as of this writing — see the TODO at the top of this file before relying on the live demo.
+- **The 5.0 MAE is tied to one scoring model.** It was measured against LLaMA 3.3 70B. Any model change — including Groq's retirement of that model — means `eval/run_eval.py` must be re-run before the number can be claimed for the new model.
+- **Neither CI nor `/health` would catch a retired model.** The test suite mocks every Groq call, and `/health` reports whether Groq is *configured*, not whether a real completion succeeds — so both can stay green while the live app fails.
 - **Small eval set** — 15 hand-labeled pairs is enough for a directional regression signal ("did this change make scoring worse?") but not a statistically robust benchmark; expanding the set is the natural next step before treating the 5.0 MAE as a precise, generalizable number.
 - **Score history is client-side only** — the last 5 analyses persist in the browser, not the server, since there's no auth system yet (see [Roadmap](#-roadmap)); history doesn't follow you across devices or browsers.
 - **Free-tier cold start** — the Streamlit Community Cloud demo sleeps after inactivity, so the first request after idle can take a few seconds (see [Live Demo](#-live-demo)).
@@ -307,6 +317,8 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 
 ## 🗺 Roadmap
 
+- [ ] Migrate scoring to `openai/gpt-oss-120b`, read the model ID from an environment variable, and re-run the eval to refresh the MAE
+- [ ] Make `/health` (or a scheduled CI job) make one tiny real Groq completion, so a retired model turns the health check red instead of silently passing
 - [x] ATS match score with keyword analysis
 - [x] Cover letter generator
 - [x] Interview prep / mock Q&A
