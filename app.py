@@ -14,7 +14,7 @@ import pdfplumber
 import redis
 from werkzeug.utils import secure_filename
 
-from groq_utils import completion_kwargs, message_text, strip_fences
+from groq_utils import completion_kwargs, message_text, plain_text, strip_fences
 
 load_dotenv()
 
@@ -375,6 +375,9 @@ Rules:
 - Highlight 2-3 specific skills that match the job description
 - End with a confident call to action
 - Do NOT use placeholders like [Company Name] or [Your Name]
+- Use ONLY facts that appear in the resume. Never invent experience, tools, coursework, metrics, employers or achievements
+- If the job asks for a skill the resume does not show, do not claim it. Instead point to the closest real, related experience, or leave it out
+- Write plain text only: no Markdown, no asterisks, no bullet points, no headings
 - Return ONLY the cover letter text, no extra commentary
 
 RESUME:
@@ -389,7 +392,7 @@ JOB DESCRIPTION:
             messages=[{"role": "user", "content": prompt}],
             **completion_kwargs(800, 0.7),
         )
-        letter = message_text(response)
+        letter = plain_text(message_text(response))
         if not letter:
             raise ValueError("Groq returned an empty cover letter")
         result = {'cover_letter': letter}

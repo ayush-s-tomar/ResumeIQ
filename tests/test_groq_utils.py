@@ -65,3 +65,16 @@ def test_pdf_safe_output_is_latin1():
     out = g.pdf_safe("caf\u00e9 \u2018quoted\u2019 \u4e2d\u6587 \u2022 done")
     out.encode("latin-1")
     assert "quoted" in out and "done" in out
+
+
+def test_plain_text_removes_markdown_emphasis():
+    text = "## Title\nBuilt **AgentLoop** and __SalesAgent__ in Python."
+    assert g.plain_text(text) == "Title\nBuilt AgentLoop and SalesAgent in Python."
+
+
+def test_cover_letter_prompt_forbids_invented_experience():
+    import pathlib
+    for name in ("app.py", "streamlit_app.py"):
+        src = pathlib.Path(name).read_text(encoding="utf-8")
+        assert "Use ONLY facts that appear in the resume" in src
+        assert "no Markdown" in src
