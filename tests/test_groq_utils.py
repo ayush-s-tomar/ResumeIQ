@@ -78,3 +78,4 @@ def test_cover_letter_prompt_forbids_invented_experience():
         src = pathlib.Path(name).read_text(encoding="utf-8")
         assert "Use ONLY facts that appear in the resume" in src
         assert "no Markdown" in src
+        assert "Write in the first person as the candidate" in src
