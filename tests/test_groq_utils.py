@@ -1,0 +1,56 @@
+from unittest.mock import MagicMock
+
+import pytest
+
+import groq_utils as g
+
+
+def test_default_model_is_current(monkeypatch):
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    assert g.get_model() == "openai/gpt-oss-120b"
+
+
+def test_model_can_be_overridden(monkeypatch):
+    monkeypatch.setenv("GROQ_MODEL", "some/other-model")
+    kwargs = g.completion_kwargs(800, 0.7)
+    assert kwargs["model"] == "some/other-model"
+    assert "extra_body" not in kwargs
+
+
+def test_gpt_oss_gets_reasoning_headroom(monkeypatch):
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    kwargs = g.completion_kwargs(1500, 0.0)
+    assert kwargs["max_tokens"] == 1500 + g.REASONING_HEADROOM
+    assert kwargs["extra_body"] == {"reasoning_effort": "low"}
+
+
+def test_message_text_handles_empty_reply():
+    response = MagicMock()
+    response.choices[0].message.content = None
+    assert g.message_text(response) == ""
+
+
+def test_message_text_strips():
+    response = MagicMock()
+    response.choices[0].message.content = "  hello \n"
+    assert g.message_text(response) == "hello"
+
+
+def test_strip_fences():
+    assert g.strip_fences('```json\n{"a": 1}\n```') == '{"a": 1}'
+    assert g.strip_fences('{"a": 1}') == '{"a": 1}'
+
+
+def test_normalize_fills_missing_keys_and_clamps_score():
+    out = g.normalize_analysis({"match_score": "140", "strengths": ["a", None]})
+    assert out["match_score"] == 100
+    assert out["strengths"] == ["a"]
+    assert out["missing_keywords"] == []
+    assert out["verdict"] == "Partial Match"
+
+
+def test_normalize_rejects_non_numeric_score():
+    with pytest.raises(ValueError):
+        g.normalize_analysis({"match_score": "high"})
+    with pytest.raises(ValueError):
+        g.normalize_analysis(["not", "an", "object"])

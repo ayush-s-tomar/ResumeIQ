@@ -1,12 +1,5 @@
 # ResumeIQ — AI-Powered Resume Screener
 
-<!-- TODO (verify before publishing): Groq shut down llama-3.3-70b-versatile on 2026-08-16. The Tech Stack
-and What I Learned sections still name it. If app.py still calls that model ID, the live demo's scoring,
-cover letter and interview prep all fail. Migrate to openai/gpt-oss-120b (Groq's named replacement), then
-RE-RUN eval/run_eval.py: the 5.0 MAE in the TL;DR, Evaluation and Roadmap was measured on the old model
-and does not describe the new one until re-measured. gpt-oss models spend part of max_tokens on reasoning,
-so raise max_tokens or the JSON can come back empty (which would also trip the malformed-JSON retry). -->
-
 Match your resume to any job description in seconds. Get an AI-powered ATS score, keyword breakdown, strengths analysis, cover letter, and interview prep — all in one tool.
 
 [![CI](https://github.com/ayush-s-tomar/ResumeIQ/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-s-tomar/ResumeIQ/actions/workflows/ci.yml)
@@ -18,7 +11,7 @@ Match your resume to any job description in seconds. Get an AI-powered ATS score
 
 **TL;DR**
 - 🐛 **Fixed a real multi-worker scalability bug** — in-memory caching and rate limiting silently break correctness once you run more than one process; now Redis-backed with automatic fallback (see [Architecture Notes](#-architecture-notes)).
-- 📊 **Eval'd, not just claimed** — ATS scoring measured against 15 hand-labeled resume/JD pairs, mean absolute error 5.0 points against human judgment, with the full method in [`eval/run_eval.py`](eval/run_eval.py).
+- 📊 **Eval'd, not just claimed** — ATS scoring measured against 15 hand-labeled resume/JD pairs, mean absolute error 5.0 points against human judgment (measured on the previous LLaMA 3.3 model, not yet re-run on the current one), with the full method in [`eval/run_eval.py`](eval/run_eval.py).
 - 🔁 **Handles LLM non-determinism** — a malformed JSON response triggers one automatic re-prompt with a stricter format instruction before failing.
 - 🛡️ **Validates files by content, not extension** — checks the actual PDF byte signature, since renaming any file to `.pdf` is trivial.
 
@@ -29,6 +22,8 @@ Match your resume to any job description in seconds. Get an AI-powered ATS score
 👉 **[ResumeIQ — AI Resume Screener](https://resume-iq-screener.streamlit.app/)**
 
 ⚡ Hosted on Streamlit Community Cloud — may take a few seconds to wake up on first visit.
+
+🔒 Your resume and job description are sent to Groq's API to produce the analysis and are kept only for your browser session. The shared demo allows 15 AI requests per session.
 
 ---
 
@@ -82,9 +77,8 @@ https://github.com/user-attachments/assets/67348997-c992-4d03-a2ed-e9c6f25cdbeb
 | 🎤 Interview Prep | 5 role-specific interview questions with answering tips |
 | 📄 PDF Export | Download your full analysis or cover letter as a PDF |
 | 📋 Job Templates | Quick-fill JD templates for Python Dev, AI/ML, Data Analyst, Full Stack |
-| 🌙 Dark Mode | Light/dark toggle, persisted across sessions |
 | 🕐 Score History | Last 5 analyses saved locally for quick comparison |
-| 🔒 Rate Limiting | 10 requests/hour per user, shared across workers via Redis |
+| 🔒 Rate Limiting | Flask app: 10 requests/hour per user, shared across workers via Redis. Streamlit demo: 15 AI requests per session |
 | ⚡ Response Caching | Repeated resume+JD pairs served instantly, no extra API cost |
 | 🔁 LLM Retry on Malformed Output | Automatically re-prompts once with a stricter format instruction if the AI's JSON response fails to parse |
 | 🩺 Health Check Endpoint | `/health` reports Groq configuration and cache backend status for uptime monitoring |
@@ -98,13 +92,13 @@ https://github.com/user-attachments/assets/67348997-c992-4d03-a2ed-e9c6f25cdbeb
 | Layer | Tech |
 |---|---|
 | Backend | Python 3.11, Flask 3.0 |
-| AI | Groq API (`llama-3.3-70b-versatile` — **shut down by Groq 2026-08-16, migration unconfirmed, see TODO at top**) |
+| AI | Groq API (`openai/gpt-oss-120b` by default; set `GROQ_MODEL` to change it) |
 | PDF Parsing | pdfplumber |
 | Frontend | HTML5, CSS3, Vanilla JS |
 | PDF Export | jsPDF (client-side) |
 | Rate Limiting / Cache | Flask-Limiter + Redis (falls back to in-memory if `REDIS_URL` isn't set) |
 | Logging | Python logging + RotatingFileHandler, with per-request latency logging |
-| Testing | pytest (18+ tests, Groq calls mocked) |
+| Testing | pytest (26 tests, Groq calls mocked) |
 | CI/CD | GitHub Actions |
 | Containerisation | Docker |
 | Hosting | Streamlit Community Cloud |
@@ -129,7 +123,7 @@ ATS match scoring accuracy was measured against a hand-labeled set of resume/job
 | Metric | Value |
 |---|---|
 | Eval set size | 15 hand-labeled resume/JD pairs |
-| Mean absolute error | 5.0 points |
+| Mean absolute error | 5.0 points (measured on LLaMA 3.3 70B) |
 | Scoring method | AI score (0–100) vs. human-judged score (0–100) |
 
 See [`eval/run_eval.py`](eval/run_eval.py) and [`eval/eval_set.json`](eval/eval_set.json) for methodology.
@@ -156,12 +150,12 @@ ResumeIQ/
 │   ├── eval_set.json           # Hand-labeled resume/JD pairs with human scores
 │   └── run_eval.py             # Measures AI score accuracy vs. human judgment
 ├── templates/
-│   └── index.html              # Main UI — dark mode, skeleton loader, modals
+│   └── index.html              # Main UI — skeleton loader, modals
 ├── static/
 │   ├── css/
 │   │   └── style.css
 │   └── js/
-│       └── main.js             # Theme toggle, skeleton, PDF export, history
+│       └── main.js             # Skeleton, PDF export, history
 ├── tests/
 │   └── test_app.py             # pytest tests, zero real API calls
 └── .github/
@@ -306,9 +300,9 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 
 ## ⚠️ Known Limitations
 
-- **Scoring may currently be broken.** The Groq model this app calls (`llama-3.3-70b-versatile`) was shut down on 2026-08-16, and the migration is unconfirmed as of this writing — see the TODO at the top of this file before relying on the live demo.
-- **The 5.0 MAE is tied to one scoring model.** It was measured against LLaMA 3.3 70B. Any model change — including Groq's retirement of that model — means `eval/run_eval.py` must be re-run before the number can be claimed for the new model.
-- **Neither CI nor `/health` would catch a retired model.** The test suite mocks every Groq call, and `/health` reports whether Groq is *configured*, not whether a real completion succeeds — so both can stay green while the live app fails.
+- **The 5.0 MAE predates the current model.** It was measured against LLaMA 3.3 70B, which Groq retired on 2026-08-16. Scoring now runs on `openai/gpt-oss-120b` (configurable via `GROQ_MODEL`), and `eval/run_eval.py` has not been re-run on it yet, so the number should be read as a result for the old model.
+- **CI and `/health` can't catch a retired model.** The test suite mocks every Groq call, and `/health` reports whether Groq is *configured*, not whether a real completion succeeds — so both can stay green while the live app fails. A real-completion check is on the roadmap.
+- **The shared demo limits use per session.** The Streamlit demo caps each browser session at 15 AI requests to protect the shared API key; reloading the page starts a new session, so this is a courtesy limit, not a security boundary.
 - **Small eval set** — 15 hand-labeled pairs is enough for a directional regression signal ("did this change make scoring worse?") but not a statistically robust benchmark; expanding the set is the natural next step before treating the 5.0 MAE as a precise, generalizable number.
 - **Score history is client-side only** — the last 5 analyses persist in the browser, not the server, since there's no auth system yet (see [Roadmap](#-roadmap)); history doesn't follow you across devices or browsers.
 - **Free-tier cold start** — the Streamlit Community Cloud demo sleeps after inactivity, so the first request after idle can take a few seconds (see [Live Demo](#-live-demo)).
@@ -317,14 +311,14 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 
 ## 🗺 Roadmap
 
-- [ ] Migrate scoring to `openai/gpt-oss-120b`, read the model ID from an environment variable, and re-run the eval to refresh the MAE
+- [x] Migrate scoring to `openai/gpt-oss-120b` and read the model ID from an environment variable (`GROQ_MODEL`)
+- [ ] Re-run `eval/run_eval.py` on the new model to refresh the MAE
 - [ ] Make `/health` (or a scheduled CI job) make one tiny real Groq completion, so a retired model turns the health check red instead of silently passing
 - [x] ATS match score with keyword analysis
 - [x] Cover letter generator
 - [x] Interview prep / mock Q&A
 - [x] PDF export of analysis and cover letter
 - [x] Score history (last 5 analyses)
-- [x] Dark / light mode
 - [x] Response caching
 - [x] Docker support
 - [x] CI pipeline with automated tests
@@ -344,7 +338,7 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 ## 🧠 What I Learned
 
 - Building and structuring REST APIs with Flask
-- Integrating LLM APIs (Groq — LLaMA 3.3) with structured JSON prompting, including handling non-deterministic malformed output with a retry strategy
+- Integrating LLM APIs (Groq — LLaMA 3.3, then `gpt-oss-120b` after a model retirement) with structured JSON prompting, including handling non-deterministic malformed output with a retry strategy
 - Diagnosing and fixing a real scalability bug: in-memory cache/rate-limiter state breaking correctness across multiple worker processes, fixed with Redis and a safe fallback
 - PDF text extraction with pdfplumber, real file validation via byte-signature checking, and detecting edge cases like scanned images with no text layer
 - Input validation and rate limiting for public-facing APIs
