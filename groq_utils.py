@@ -95,3 +95,12 @@ def pdf_safe(text):
     for bad, good in _PDF_REPLACEMENTS.items():
         text = text.replace(bad, good)
     return text.encode("latin-1", "ignore").decode("latin-1")
+
+
+def plain_text(text):
+    """Remove Markdown emphasis the model sometimes adds to plain-text output."""
+    import re
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
+    text = re.sub(r"__(.+?)__", r"\1", text, flags=re.S)
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)
+    return text.replace("**", "").strip()
