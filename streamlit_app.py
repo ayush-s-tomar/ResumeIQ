@@ -4,7 +4,9 @@ Rebuilt from the original Flask app, same scoring logic + Groq prompts.
 """
 
 import hashlib
+import html
 import json
+import logging
 import os
 import time
 from datetime import datetime
@@ -12,6 +14,10 @@ from datetime import datetime
 import pdfplumber
 import streamlit as st
 from groq import Groq
+
+from groq_utils import completion_kwargs, message_text, normalize_analysis, strip_fences
+
+logger = logging.getLogger("resumeiq")
 
 # ─────────────────────────── Page config ───────────────────────────
 st.set_page_config(
@@ -28,7 +34,7 @@ MIN_EXTRACTED_TEXT_LENGTH = 50
 PDF_MAGIC_BYTES = b"%PDF-"
 MAX_UPLOAD_MB = 5
 CACHE_TTL_SECONDS = 60 * 60
-MODEL_NAME = "llama-3.3-70b-versatile"
+MAX_AI_CALLS_PER_SESSION = 15  # protects the shared demo Groq key from runaway use
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY") or st.secrets.get("GROQ_API_KEY", None)
 
@@ -222,24 +228,34 @@ def get_client():
     return Groq(api_key=GROQ_API_KEY)
 
 
-def _strip_fences(raw):
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = raw.split("```")[1]
-        if raw.startswith("json"):
-            raw = raw[4:]
-    return raw.strip()
+def esc(value):
+    """Escape text before it goes into HTML rendered with unsafe_allow_html."""
+    return html.escape(str(value), quote=True)
+
+
+def calls_left():
+    return MAX_AI_CALLS_PER_SESSION - st.session_state.get("ai_calls", 0)
+
+
+def spend_call():
+    """Count one real AI request. Returns False once the demo limit is reached."""
+    if calls_left() <= 0:
+        st.warning(
+            f"Demo limit reached ({MAX_AI_CALLS_PER_SESSION} AI requests per session). "
+            "Reload the page to start a new session, or run the app locally with your own key."
+        )
+        return False
+    st.session_state["ai_calls"] = st.session_state.get("ai_calls", 0) + 1
+    return True
 
 
 def call_groq_json(prompt, max_tokens=1500, temperature=0.0):
     client = get_client()
     response = client.chat.completions.create(
-        model=MODEL_NAME,
         messages=[{"role": "user", "content": prompt}],
-        temperature=temperature,
-        max_tokens=max_tokens,
+        **completion_kwargs(max_tokens, temperature),
     )
-    raw = _strip_fences(response.choices[0].message.content)
+    raw = strip_fences(message_text(response))
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
@@ -250,13 +266,10 @@ def call_groq_json(prompt, max_tokens=1500, temperature=0.0):
               "no markdown fences, and no commentary."
         )
         retry_response = client.chat.completions.create(
-            model=MODEL_NAME,
             messages=[{"role": "user", "content": retry_prompt}],
-            temperature=temperature,
-            max_tokens=max_tokens,
+            **completion_kwargs(max_tokens, temperature),
         )
-        raw_retry = _strip_fences(retry_response.choices[0].message.content)
-        return json.loads(raw_retry)
+        return json.loads(strip_fences(message_text(retry_response)))
 
 
 def analyze_resume(resume_text, job_description):
@@ -278,7 +291,7 @@ Return ONLY a valid JSON object with this exact structure:
   "improvements": ["improvement1", "improvement2", "improvement3"],
   "verdict": "<one of: Strong Match | Good Match | Partial Match | Weak Match>"
 }}"""
-    return call_groq_json(prompt, max_tokens=1500)
+    return normalize_analysis(call_groq_json(prompt, max_tokens=1500))
 
 
 def generate_cover_letter(resume_text, job_description):
@@ -300,12 +313,13 @@ JOB DESCRIPTION:
 {job_description}
 """
     response = client.chat.completions.create(
-        model=MODEL_NAME,
         messages=[{"role": "user", "content": prompt}],
-        temperature=0.7,
-        max_tokens=800,
+        **completion_kwargs(800, 0.7),
     )
-    return response.choices[0].message.content.strip()
+    letter = message_text(response)
+    if not letter:
+        raise ValueError("empty cover letter")
+    return letter
 
 
 def generate_interview_prep(resume_text, job_description):
@@ -332,7 +346,13 @@ RESUME:
 JOB DESCRIPTION:
 {job_description}
 """
-    return call_groq_json(prompt, max_tokens=1200, temperature=0.7)
+    questions = call_groq_json(prompt, max_tokens=1200, temperature=0.7)
+    if not isinstance(questions, list):
+        raise ValueError("interview prep is not a list")
+    return [
+        {"question": str(q.get("question", "")), "type": str(q.get("type", "")), "tip": str(q.get("tip", ""))}
+        for q in questions if isinstance(q, dict)
+    ]
 
 
 def extract_text_from_pdf(file_bytes):
@@ -498,6 +518,12 @@ st.markdown("""
 if not GROQ_API_KEY:
     st.warning("⚠️ GROQ_API_KEY is not set. Add it in Streamlit Cloud → App settings → Secrets before deploying.")
 
+st.caption(
+    f"🔒 Your resume and job description are sent to Groq's API to produce the analysis and are kept only for "
+    f"this browser session. Demo limit: {MAX_AI_CALLS_PER_SESSION} AI requests per session "
+    f"({calls_left()} left)."
+)
+
 # ─────────────────────────── JD Templates ───────────────────────────
 st.markdown("<p style='text-align:center;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);'>Quick Templates</p>", unsafe_allow_html=True)
 tcols = st.columns(4)
@@ -570,14 +596,16 @@ if analyze_clicked:
     else:
         cache_key = make_cache_key("analyze", resume_text, jd)
         cached = cache_get(cache_key)
-        with st.spinner("🔍 Analyzing your resume, please wait..."):
-            try:
-                data = cached or analyze_resume(resume_text, jd)
-                if not cached:
+        data = cached
+        if not cached and spend_call():
+            with st.spinner("🔍 Analyzing your resume, please wait..."):
+                try:
+                    data = analyze_resume(resume_text, jd)
                     cache_set(cache_key, data)
-            except Exception as e:
-                st.error("An error occurred while analyzing your resume. Please try again.")
-                data = None
+                except Exception:
+                    logger.exception("analysis failed")
+                    st.error("An error occurred while analyzing your resume. Please try again.")
+                    data = None
 
         if data:
             st.session_state["results"] = data
@@ -610,8 +638,8 @@ if data:
           <div class="score-label">Score</div>
         </div>
         <div style="flex:1;">
-          <div class="verdict-pill {v_class}">{v_emoji} {data['verdict']}</div>
-          <div style="font-size:15px;opacity:.85;font-weight:300;line-height:1.6;">{data['summary']}</div>
+          <div class="verdict-pill {v_class}">{v_emoji} {esc(data['verdict'])}</div>
+          <div style="font-size:15px;opacity:.85;font-weight:300;line-height:1.6;">{esc(data['summary'])}</div>
           <div style="margin-top:14px;height:6px;background:rgba(255,255,255,0.15);border-radius:3px;overflow:hidden;">
             <div style="height:100%;width:{score}%;background:#52B788;border-radius:3px;"></div>
           </div>
@@ -622,18 +650,18 @@ if data:
 
     r1, r2 = st.columns(2)
     with r1:
-        tags_html = "".join(f'<span class="tag-matched">{k}</span>' for k in data["matched_keywords"])
+        tags_html = "".join(f'<span class="tag-matched">{esc(k)}</span>' for k in data["matched_keywords"])
         st.markdown(f'<div class="riq-card"><div class="result-title">🟢 Matched Keywords</div>{tags_html}</div>', unsafe_allow_html=True)
     with r2:
-        tags_html = "".join(f'<span class="tag-missing">{k}</span>' for k in data["missing_keywords"])
+        tags_html = "".join(f'<span class="tag-missing">{esc(k)}</span>' for k in data["missing_keywords"])
         st.markdown(f'<div class="riq-card"><div class="result-title">🟠 Missing Keywords</div>{tags_html}</div>', unsafe_allow_html=True)
 
     r3, r4 = st.columns(2)
     with r3:
-        items_html = "".join(f'<div class="riq-list-item dot-green">{s}</div>' for s in data["strengths"])
+        items_html = "".join(f'<div class="riq-list-item dot-green">{esc(s)}</div>' for s in data["strengths"])
         st.markdown(f'<div class="riq-card"><div class="result-title">💪 Strengths</div>{items_html}</div>', unsafe_allow_html=True)
     with r4:
-        items_html = "".join(f'<div class="riq-list-item dot-warn">{s}</div>' for s in data["improvements"])
+        items_html = "".join(f'<div class="riq-list-item dot-warn">{esc(s)}</div>' for s in data["improvements"])
         st.markdown(f'<div class="riq-card"><div class="result-title">📈 Areas to Improve</div>{items_html}</div>', unsafe_allow_html=True)
 
 
@@ -645,28 +673,31 @@ if data:
         a1.download_button("📄 Export Analysis PDF", data=pdf_bytes,
                             file_name="ResumeIQ_Analysis.pdf", mime="application/pdf",
                             use_container_width=True)
-    except Exception as e:
+    except Exception:
+        logger.exception("analysis PDF export failed")
         a1.button("📄 Export PDF (unavailable)", disabled=True, use_container_width=True)
-        with st.expander("⚠️ PDF export error details (debug)"):
-            st.exception(e)
 
     if a2.button("✉️ Generate Cover Letter", use_container_width=True):
-        with st.spinner("Generating your cover letter..."):
-            try:
-                st.session_state["cover_letter"] = generate_cover_letter(
-                    st.session_state["resume_text_used"], job_desc.strip()
-                )
-            except Exception:
-                st.error("Could not generate a cover letter. Please try again.")
+        if spend_call():
+            with st.spinner("Generating your cover letter..."):
+                try:
+                    st.session_state["cover_letter"] = generate_cover_letter(
+                        st.session_state["resume_text_used"], job_desc.strip()
+                    )
+                except Exception:
+                    logger.exception("cover letter failed")
+                    st.error("Could not generate a cover letter. Please try again.")
 
     if a3.button("🎯 Interview Prep", use_container_width=True):
-        with st.spinner("Generating your interview questions..."):
-            try:
-                st.session_state["interview_qs"] = generate_interview_prep(
-                    st.session_state["resume_text_used"], job_desc.strip()
-                )
-            except Exception:
-                st.error("Could not generate interview questions. Please try again.")
+        if spend_call():
+            with st.spinner("Generating your interview questions..."):
+                try:
+                    st.session_state["interview_qs"] = generate_interview_prep(
+                        st.session_state["resume_text_used"], job_desc.strip()
+                    )
+                except Exception:
+                    logger.exception("interview prep failed")
+                    st.error("Could not generate interview questions. Please try again.")
 
     if st.session_state["cover_letter"]:
         with st.expander("✉️ Cover Letter", expanded=True):
@@ -691,8 +722,8 @@ if st.session_state["history"]:
         v_class, v_emoji = verdict_class(entry["verdict"])
         cols = st.columns([1, 5, 2])
         cols[0].markdown(f"<div style='font-family:DM Serif Display,serif;font-size:32px;'>{entry['score']}</div>", unsafe_allow_html=True)
-        cols[1].markdown(f"**{entry['jd_snippet']}…**  \n<span style='color:var(--text-muted);font-size:12px;'>🕐 {entry['time']}</span>", unsafe_allow_html=True)
-        cols[2].markdown(f"<div class='verdict-pill {v_class}'>{v_emoji} {entry['verdict']}</div>", unsafe_allow_html=True)
+        cols[1].markdown(f"**{esc(entry['jd_snippet'])}…**  \n<span style='color:var(--text-muted);font-size:12px;'>🕐 {entry['time']}</span>", unsafe_allow_html=True)
+        cols[2].markdown(f"<div class='verdict-pill {v_class}'>{v_emoji} {esc(entry['verdict'])}</div>", unsafe_allow_html=True)
     if st.button("🗑 Clear History"):
         st.session_state["history"] = []
         st.rerun()

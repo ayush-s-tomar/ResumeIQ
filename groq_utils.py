@@ -1,0 +1,74 @@
+"""Shared Groq helpers for the Flask app and the Streamlit demo.
+
+Keeping the model ID in one place means the next retirement is a config change
+(set GROQ_MODEL) instead of an edit in several files.
+"""
+
+import os
+
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+# gpt-oss models spend part of max_tokens on hidden reasoning. Without extra
+# headroom the visible JSON can come back empty or cut off.
+REASONING_HEADROOM = 1500
+
+
+def get_model():
+    return os.environ.get("GROQ_MODEL") or DEFAULT_MODEL
+
+
+def completion_kwargs(max_tokens, temperature):
+    """Keyword arguments for client.chat.completions.create()."""
+    model = get_model()
+    kwargs = {
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens + REASONING_HEADROOM,
+    }
+    if model.startswith("openai/gpt-oss"):
+        kwargs["extra_body"] = {"reasoning_effort": "low"}
+    return kwargs
+
+
+def message_text(response):
+    """Return the reply text, or "" if the model produced none."""
+    try:
+        content = response.choices[0].message.content
+    except (AttributeError, IndexError, TypeError):
+        return ""
+    return content.strip() if isinstance(content, str) else ""
+
+
+def strip_fences(raw):
+    raw = raw.strip()
+    if raw.startswith("```"):
+        parts = raw.split("```")
+        raw = parts[1] if len(parts) > 1 else ""
+        if raw.startswith("json"):
+            raw = raw[4:]
+    return raw.strip()
+
+
+def _str_list(value):
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if item is not None]
+
+
+def normalize_analysis(data):
+    """Make a model reply safe to render: right keys, right types, score 0-100."""
+    if not isinstance(data, dict):
+        raise ValueError("analysis is not a JSON object")
+    try:
+        score = int(round(float(data.get("match_score", 0))))
+    except (TypeError, ValueError):
+        raise ValueError("analysis has no numeric match_score") from None
+    return {
+        "match_score": max(0, min(100, score)),
+        "summary": str(data.get("summary", "")),
+        "matched_keywords": _str_list(data.get("matched_keywords")),
+        "missing_keywords": _str_list(data.get("missing_keywords")),
+        "strengths": _str_list(data.get("strengths")),
+        "improvements": _str_list(data.get("improvements")),
+        "verdict": str(data.get("verdict", "Partial Match")),
+    }

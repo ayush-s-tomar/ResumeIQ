@@ -14,6 +14,8 @@ import pdfplumber
 import redis
 from werkzeug.utils import secure_filename
 
+from groq_utils import completion_kwargs, message_text, strip_fences
+
 load_dotenv()
 
 app = Flask(__name__)
@@ -171,21 +173,11 @@ def call_groq_json(prompt, max_tokens=1500, temperature=0.0):
     when told to return only JSON — one retry clears most of these
     without adding real latency in the common (already-valid) case."""
 
-    def _strip_fences(raw):
-        raw = raw.strip()
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        return raw.strip()
-
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
         messages=[{"role": "user", "content": prompt}],
-        temperature=temperature,
-        max_tokens=max_tokens,
+        **completion_kwargs(max_tokens, temperature),
     )
-    raw = _strip_fences(response.choices[0].message.content)
+    raw = strip_fences(message_text(response))
 
     try:
         return json.loads(raw)
@@ -198,12 +190,10 @@ def call_groq_json(prompt, max_tokens=1500, temperature=0.0):
               "no markdown fences, and no commentary."
         )
         retry_response = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
             messages=[{"role": "user", "content": retry_prompt}],
-            temperature=temperature,
-            max_tokens=max_tokens,
+            **completion_kwargs(max_tokens, temperature),
         )
-        raw_retry = _strip_fences(retry_response.choices[0].message.content)
+        raw_retry = strip_fences(message_text(retry_response))
         return json.loads(raw_retry)  # let this raise if it still fails — caller handles it
 
 
@@ -396,12 +386,12 @@ JOB DESCRIPTION:
 
     try:
         response = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.7,
-            max_tokens=800
+            **completion_kwargs(800, 0.7),
         )
-        letter = response.choices[0].message.content.strip()
+        letter = message_text(response)
+        if not letter:
+            raise ValueError("Groq returned an empty cover letter")
         result = {'cover_letter': letter}
         cache_set(cache_key, result)
         logger.info("Cover letter generated successfully")
