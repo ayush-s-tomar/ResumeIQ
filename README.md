@@ -11,7 +11,7 @@ Match your resume to any job description in seconds. Get an AI-powered ATS score
 
 **TL;DR**
 - 🐛 **Fixed a real multi-worker scalability bug** — in-memory caching and rate limiting silently break correctness once you run more than one process; now Redis-backed with automatic fallback (see [Architecture Notes](#-architecture-notes)).
-- 📊 **Eval'd, not just claimed** — ATS scoring measured against 15 hand-labeled resume/JD pairs, mean absolute error 5.0 points against human judgment (measured on the previous LLaMA 3.3 model, not yet re-run on the current one), with the full method in [`eval/run_eval.py`](eval/run_eval.py).
+- 📊 **Eval'd, not just claimed** — ATS scoring checked against 3 hand-labeled resume/JD pairs: mean absolute error 8.3 points (largest miss 15) on the current `openai/gpt-oss-120b`. It is a tiny set, so a rough check and not a benchmark; method in [`eval/run_eval.py`](eval/run_eval.py).
 - 🔁 **Handles LLM non-determinism** — a malformed JSON response triggers one automatic re-prompt with a stricter format instruction before failing.
 - 🛡️ **Validates files by content, not extension** — checks the actual PDF byte signature, since renaming any file to `.pdf` is trivial.
 
@@ -122,8 +122,8 @@ ATS match scoring accuracy was measured against a hand-labeled set of resume/job
 
 | Metric | Value |
 |---|---|
-| Eval set size | 15 hand-labeled resume/JD pairs |
-| Mean absolute error | 5.0 points (measured on LLaMA 3.3 70B) |
+| Eval set size | 3 hand-labeled resume/JD pairs |
+| Mean absolute error | 8.3 points (largest miss 15), measured on `openai/gpt-oss-120b` |
 | Scoring method | AI score (0–100) vs. human-judged score (0–100) |
 
 See [`eval/run_eval.py`](eval/run_eval.py) and [`eval/eval_set.json`](eval/eval_set.json) for methodology.
@@ -300,10 +300,9 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 
 ## ⚠️ Known Limitations
 
-- **The 5.0 MAE predates the current model.** It was measured against LLaMA 3.3 70B, which Groq retired on 2026-08-16. Scoring now runs on `openai/gpt-oss-120b` (configurable via `GROQ_MODEL`), and `eval/run_eval.py` has not been re-run on it yet, so the number should be read as a result for the old model.
+- **The eval set is very small.** 3 hand-labeled pairs can show whether scoring is roughly in range, but one case moves the average by several points, so treat the 8.3 MAE as a rough indication. The earlier 5.0 figure (LLaMA 3.3, retired by Groq on 2026-08-16) is no longer reported.
 - **CI and `/health` can't catch a retired model.** The test suite mocks every Groq call, and `/health` reports whether Groq is *configured*, not whether a real completion succeeds — so both can stay green while the live app fails. A real-completion check is on the roadmap.
 - **The shared demo limits use per session.** The Streamlit demo caps each browser session at 15 AI requests to protect the shared API key; reloading the page starts a new session, so this is a courtesy limit, not a security boundary.
-- **Small eval set** — 15 hand-labeled pairs is enough for a directional regression signal ("did this change make scoring worse?") but not a statistically robust benchmark; expanding the set is the natural next step before treating the 5.0 MAE as a precise, generalizable number.
 - **Score history is client-side only** — the last 5 analyses persist in the browser, not the server, since there's no auth system yet (see [Roadmap](#-roadmap)); history doesn't follow you across devices or browsers.
 - **Free-tier cold start** — the Streamlit Community Cloud demo sleeps after inactivity, so the first request after idle can take a few seconds (see [Live Demo](#-live-demo)).
 
@@ -312,7 +311,7 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 ## 🗺 Roadmap
 
 - [x] Migrate scoring to `openai/gpt-oss-120b` and read the model ID from an environment variable (`GROQ_MODEL`)
-- [ ] Re-run `eval/run_eval.py` on the new model to refresh the MAE
+- [x] Re-run `eval/run_eval.py` on the new model to refresh the MAE
 - [ ] Make `/health` (or a scheduled CI job) make one tiny real Groq completion, so a retired model turns the health check red instead of silently passing
 - [x] ATS match score with keyword analysis
 - [x] Cover letter generator
@@ -326,12 +325,12 @@ Useful for uptime monitors, or for confirming a deploy is fully wired up without
 - [x] Automatic retry on malformed LLM JSON output
 - [x] `/health` endpoint for uptime monitoring
 - [x] Scanned-PDF (no text layer) detection
-- [x] Eval harness measuring ATS score accuracy against human-judged pairs — 15-pair hand-labeled set, 5.0 mean absolute error (see [Evaluation](#-evaluation))
+- [x] Eval harness measuring ATS score accuracy against human-judged pairs — 3-pair hand-labeled set, 8.3 mean absolute error on gpt-oss-120b (see [Evaluation](#-evaluation))
 - [ ] Server-side score history (currently client-side only, no auth system yet)
 - [ ] DOCX resume upload support
 - [ ] Multi-resume comparison mode
 - [ ] Resume rewrite suggestions (AI-powered)
-- [ ] Expand the eval set beyond 15 pairs for a more statistically robust benchmark
+- [ ] Expand the eval set well beyond 3 pairs for a more statistically robust benchmark
 
 ---
 
