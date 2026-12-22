@@ -299,6 +299,7 @@ def generate_cover_letter(resume_text, job_description):
     prompt = f"""You are an expert career coach. Write a professional, personalized cover letter based on the resume and job description below.
 
 Rules:
+- Write in the first person as the candidate ("I", "my"), addressed to the hiring team. Never address the candidate as "you"
 - Keep it to 3-4 paragraphs
 - Start with a strong opening (do NOT start with "I am writing to apply")
 - Highlight 2-3 specific skills that match the job description
