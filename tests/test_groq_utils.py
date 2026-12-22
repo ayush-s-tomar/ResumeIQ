@@ -54,3 +54,14 @@ def test_normalize_rejects_non_numeric_score():
         g.normalize_analysis({"match_score": "high"})
     with pytest.raises(ValueError):
         g.normalize_analysis(["not", "an", "object"])
+
+
+def test_pdf_safe_keeps_words_apart():
+    text = "cutting\u2011edge models\u202fand end\u2011to\u2011end pipelines \u2014 fast"
+    assert g.pdf_safe(text) == "cutting-edge models and end-to-end pipelines - fast"
+
+
+def test_pdf_safe_output_is_latin1():
+    out = g.pdf_safe("caf\u00e9 \u2018quoted\u2019 \u4e2d\u6587 \u2022 done")
+    out.encode("latin-1")
+    assert "quoted" in out and "done" in out

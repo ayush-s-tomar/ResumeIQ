@@ -15,7 +15,7 @@ import pdfplumber
 import streamlit as st
 from groq import Groq
 
-from groq_utils import completion_kwargs, message_text, normalize_analysis, strip_fences
+from groq_utils import completion_kwargs, message_text, normalize_analysis, pdf_safe, strip_fences
 
 logger = logging.getLogger("resumeiq")
 
@@ -406,21 +406,6 @@ def verdict_class(v):
     return "verdict-weak", "🔴"
 
 
-def _pdf_safe(text):
-    """Core PDF fonts (Helvetica) only support latin-1. Groq's output often
-    includes em-dashes, smart quotes, or other unicode punctuation that would
-    otherwise crash the export — replace with safe ASCII equivalents."""
-    if not isinstance(text, str):
-        text = str(text)
-    replacements = {
-        "\u2014": "-", "\u2013": "-", "\u2018": "'", "\u2019": "'",
-        "\u201c": '"', "\u201d": '"', "\u2026": "...", "\u2022": "-",
-    }
-    for bad, good in replacements.items():
-        text = text.replace(bad, good)
-    return text.encode("latin-1", "ignore").decode("latin-1")
-
-
 def build_analysis_pdf(data, job_desc_snippet):
     from fpdf import FPDF
 
@@ -440,11 +425,11 @@ def build_analysis_pdf(data, job_desc_snippet):
     pdf.set_y(36)
     pdf.set_text_color(26, 23, 20)
     pdf.set_font("Helvetica", "B", 22)
-    pdf.cell(0, 10, _pdf_safe(f"Score: {data['match_score']} / 100"), ln=1)
+    pdf.cell(0, 10, pdf_safe(f"Score: {data['match_score']} / 100"), ln=1)
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, _pdf_safe(data["verdict"]), ln=1)
+    pdf.cell(0, 8, pdf_safe(data["verdict"]), ln=1)
     pdf.set_font("Helvetica", "", 11)
-    pdf.multi_cell(0, 6, _pdf_safe(data["summary"]))
+    pdf.multi_cell(0, 6, pdf_safe(data["summary"]))
     pdf.set_x(pdf.l_margin)
     pdf.ln(4)
 
@@ -452,12 +437,12 @@ def build_analysis_pdf(data, job_desc_snippet):
         pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 10)
         pdf.set_text_color(138, 129, 120)
-        pdf.cell(0, 8, _pdf_safe(title.upper()), ln=1)
+        pdf.cell(0, 8, pdf_safe(title.upper()), ln=1)
         pdf.set_font("Helvetica", "", 10)
         pdf.set_text_color(40, 40, 40)
         for item in items:
             pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(0, 6, _pdf_safe(f"- {item}"))
+            pdf.multi_cell(0, 6, pdf_safe(f"- {item}"))
         pdf.set_x(pdf.l_margin)
         pdf.ln(2)
 
@@ -490,7 +475,7 @@ def build_cover_letter_pdf(letter_text):
     pdf.set_text_color(40, 40, 40)
     for para in letter_text.split("\n\n"):
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(0, 6, _pdf_safe(para.strip()))
+        pdf.multi_cell(0, 6, pdf_safe(para.strip()))
         pdf.ln(3)
     return bytes(pdf.output(dest="S"))
 

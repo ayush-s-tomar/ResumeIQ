@@ -5,6 +5,7 @@ Keeping the model ID in one place means the next retirement is a config change
 """
 
 import os
+import unicodedata
 
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 
@@ -72,3 +73,25 @@ def normalize_analysis(data):
         "improvements": _str_list(data.get("improvements")),
         "verdict": str(data.get("verdict", "Partial Match")),
     }
+
+
+_PDF_REPLACEMENTS = {
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2212": "-",
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u2026": "...", "\u2022": "-",
+}
+
+
+def pdf_safe(text):
+    """Make text safe for the built-in PDF fonts, which only support latin-1.
+
+    gpt-oss replies often use non-breaking hyphens (U+2011) and narrow
+    no-break spaces (U+202F). Dropping those silently glues words together
+    ("cutting-edge" -> "cuttingedge"), so they are mapped to plain ASCII first.
+    """
+    if not isinstance(text, str):
+        text = str(text)
+    text = unicodedata.normalize("NFKC", text)  # U+202F, U+00A0 etc. -> plain space
+    for bad, good in _PDF_REPLACEMENTS.items():
+        text = text.replace(bad, good)
+    return text.encode("latin-1", "ignore").decode("latin-1")

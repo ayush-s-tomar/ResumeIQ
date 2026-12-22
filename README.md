@@ -98,7 +98,7 @@ https://github.com/user-attachments/assets/67348997-c992-4d03-a2ed-e9c6f25cdbeb
 | PDF Export | jsPDF (client-side) |
 | Rate Limiting / Cache | Flask-Limiter + Redis (falls back to in-memory if `REDIS_URL` isn't set) |
 | Logging | Python logging + RotatingFileHandler, with per-request latency logging |
-| Testing | pytest (26 tests, Groq calls mocked) |
+| Testing | pytest (28 tests, Groq calls mocked) |
 | CI/CD | GitHub Actions |
 | Containerisation | Docker |
 | Hosting | Streamlit Community Cloud |
